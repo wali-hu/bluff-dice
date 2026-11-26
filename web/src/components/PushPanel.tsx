@@ -1,16 +1,19 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
-import { usePublicClient } from "wagmi";
 
-import { getPaidHandles, getRevealHandles, getTable } from "@/chain/reads";
+import { useAdvance } from "@/chain/useAdvance";
 import { useTxQueue } from "@/chain/TxQueueProvider";
+import { isBotAddress } from "@/config/bot";
+import { PROOF_TIMEOUT_SECONDS } from "@/config/game";
 import { FheError } from "@/fhe/errors";
-import { useFheClient } from "@/fhe/FheProvider";
-import { pushHandleView, runPush, type PushOutcome } from "@/lib/push";
+import { GENERIC_TX_MESSAGE } from "@/lib/errors";
+import { advanceLock, type AdvanceOutcome } from "@/lib/advance";
+import { pushButtonDisabled, pushWait } from "@/lib/pusher";
 import { pushGasNote, type PushKind } from "@/lib/tableView";
+import { useNow } from "@/lib/useNow";
 
+import { AdvanceNote } from "./AdvanceNote";
 import styles from "./GameTable.module.css";
 import { RelayerStatus } from "./RelayerStatus";
 
@@ -28,43 +31,59 @@ const COPY: Record<PushKind, { title: string; button: string; what: string }> = 
 };
 
 /**
- * Manual push (E5; the automatic pusher election is E6): public decrypt of the handle list the CONTRACT returns
- * (paidHandles / revealHandles, never rebuilt here), then startGame / finalizeReveal with the cleartexts and the
- * proof byte for byte. Anyone may push; losing the race is a success.
+ * Deal / reveal push (E5-R16 + E6 addendum): runAdvance re-checks the table at the chain head right before the
+ * wallet opens and turns a lost race into a neutral "Seat N already ...". The panel names who goes first (E6-A3);
+ * the button is never blocked by that wait, so an offline first pusher can never freeze the table.
  */
-export function PushPanel({ tableId, kind, players }: { tableId: bigint; kind: PushKind; players: number }) {
-  const client = usePublicClient();
-  const fhe = useFheClient();
+export function PushPanel({
+  tableId,
+  kind,
+  players,
+  mySeat,
+  deadline,
+  canWrite,
+}: {
+  tableId: bigint;
+  kind: PushKind;
+  /** Seat order (maxPlayers entries). */
+  players: readonly string[];
+  mySeat: number;
+  /** The phase's proof deadline (phase start + PROOF_TIMEOUT). */
+  deadline: bigint;
+  canWrite: boolean;
+}) {
   const tx = useTxQueue();
-  const queryClient = useQueryClient();
-  const [outcome, setOutcome] = useState<PushOutcome | null>(null);
+  const advance = useAdvance();
+  const now = useNow();
+  const [outcome, setOutcome] = useState<AdvanceOutcome | null>(null);
   const [busy, setBusy] = useState(false);
   const copy = COPY[kind];
 
+  const botIndex = players.findIndex((p) => isBotAddress(p));
+  const startedAt = Number(deadline) - PROOF_TIMEOUT_SECONDS;
+  const wait =
+    now === 0
+      ? null
+      : pushWait({
+          step: kind,
+          mySeat,
+          botSeat: botIndex === -1 ? null : botIndex,
+          elapsedSeconds: Math.floor(now / 1000) - startedAt,
+        });
+
   async function push() {
-    if (!client) return;
+    // E6-A5: one press, one action. While a step runs in this tab, another press changes nothing.
+    if (advanceLock.held) return;
     setBusy(true);
-    setOutcome(null);
     try {
-      // E5-R16: every step lives in runPush (lib/push.ts); here only the real chain, KMS and wallet are plugged in.
-      const out = await runPush({
-        kind,
-        tableId,
-        readPhase: async () => (await getTable(client, tableId)).phase,
-        readHandles: () =>
-          pushHandleView(kind) === "paidHandles" ? getPaidHandles(client, tableId) : getRevealHandles(client, tableId),
-        publicDecrypt: (handles) => fhe.publicDecrypt(handles),
-        send: async (write) => {
-          const sent = await tx.run(write);
-          return sent.ok ? { ok: true as const } : { ok: false as const, error: sent.error };
-        },
-      });
-      setOutcome(out);
-      void queryClient.invalidateQueries();
+      const out = await advance(kind, tableId, players);
+      if (out !== null) setOutcome(out);
     } catch (error) {
       setOutcome({
         result: "failed",
-        message: error instanceof FheError ? error.message : "Could not read the table. Press again.",
+        tone: "error",
+        sent: false,
+        message: error instanceof FheError ? error.message : GENERIC_TX_MESSAGE,
       });
     } finally {
       setBusy(false);
@@ -77,19 +96,18 @@ export function PushPanel({ tableId, kind, players }: { tableId: bigint; kind: P
         {copy.title}
       </h2>
       <p className={styles.muted}>{copy.what}</p>
-      <p className={styles.muted}>{pushGasNote(kind, players)}</p>
-      <button type="button" className="button button-primary" disabled={busy || tx.busy} onClick={() => void push()}>
+      {wait ? <p>{wait.text}</p> : null}
+      <p className={styles.muted}>{pushGasNote(kind, players.length)}</p>
+      <button
+        type="button"
+        className="button button-primary"
+        disabled={busy || pushButtonDisabled({ canWrite, busy: tx.busy })}
+        onClick={() => void push()}
+      >
         {busy ? "Working…" : copy.button}
       </button>
       <RelayerStatus channel="publicDecrypt" hint="usually 4-10 s" onRetry={() => void push()} />
-      {outcome ? (
-        <p
-          className={outcome.result === "pushed" || outcome.result === "alreadyPushed" ? styles.ok : styles.muted}
-          role={outcome.result === "failed" ? "alert" : "status"}
-        >
-          {outcome.message}
-        </p>
-      ) : null}
+      <AdvanceNote outcome={outcome} />
     </section>
   );
 }

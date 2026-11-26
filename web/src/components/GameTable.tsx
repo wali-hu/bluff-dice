@@ -1,24 +1,29 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import type { Address } from "viem";
 import { useConnection, usePublicClient } from "wagmi";
 
 import { NO_SEAT, Phase, type TableView } from "@/chain/reads";
 import { fetchTableTimeline } from "@/chain/tableLogs";
 import { useTxQueue } from "@/chain/TxQueueProvider";
-import { claimTimeoutWrite, liarWrite } from "@/chain/writes";
+import { useAdvance } from "@/chain/useAdvance";
+import { liarWrite } from "@/chain/writes";
 import { isBotAddress } from "@/config/bot";
 import { ETHERSCAN_BASE_URL } from "@/config/links";
 import { SEPOLIA_CHAIN_ID } from "@/contracts/addresses";
 import { formatChips } from "@/lib/chips";
+import { GENERIC_TX_MESSAGE } from "@/lib/errors";
 import { seatOfIn } from "@/lib/lobby";
+import type { AdvanceOutcome } from "@/lib/advance";
+import { revealView } from "@/lib/reveal";
 import { potOf } from "@/lib/stakes";
 import { CANCELLED_TEXT, PHASE_NAMES, roomView } from "@/lib/tableRoom";
 import { paidLabel, seatRows, settledSummary, tableActions } from "@/lib/tableView";
 import { historyView, type Timeline } from "@/lib/timeline";
 import { useNow } from "@/lib/useNow";
+import { bidSentence } from "@/lib/words";
 
 import { BidHistory } from "./BidHistory";
 import { BidPicker } from "./BidPicker";
@@ -29,7 +34,10 @@ import { DeadlineRing } from "./DeadlineRing";
 import { DiceRow } from "./DiceRow";
 import styles from "./GameTable.module.css";
 import { OwnDice } from "./OwnDice";
+import { AdvanceNote } from "./AdvanceNote";
 import { PushPanel } from "./PushPanel";
+import { RevealBoard } from "./RevealBoard";
+import { TableRulesCard } from "./TableRulesCard";
 import { TxStatus } from "./TxStatus";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -42,10 +50,16 @@ function short(address: string): string {
 export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
   const client = usePublicClient();
   const tx = useTxQueue();
+  const advance = useAdvance();
   const { address, chainId, status } = useConnection();
   const now = useNow();
   const nowSeconds = BigInt(Math.floor(now / 1000));
   const knownFrom = useRef<bigint | undefined>(undefined);
+  // E6-R3: the viewer's own decrypted faces (memory only), reported by OwnDice.
+  const [ownFaces, setOwnFaces] = useState<readonly number[] | null>(null);
+  const onFaces = useCallback((faces: readonly number[] | null) => setOwnFaces(faces), []);
+  // E6-A1: a timeout claim that was not sent says why (e.g. "Not yet", or a plain-words error).
+  const [claimNote, setClaimNote] = useState<AdvanceOutcome | null>(null);
 
   const timeline = useQuery({
     queryKey: ["table-timeline", tableId.toString(), t.round],
@@ -94,9 +108,21 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
     return `seat ${seat + 1} (${isBotAddress(player) ? "Bot" : short(player)})`;
   }
 
+  const seatPlayers = t.players.slice(0, t.maxPlayers);
   const phaseTx = timeline.data?.phaseTx[t.phase];
   const view = roomView(t.phase);
   const summary = t.phase === Phase.Settled ? settledSummary(t, (s) => seatName(s)) : null;
+  // E6-R1: the reveal from this round's logs (nothing face-up before RoundRevealed).
+  const reveal =
+    (t.phase === Phase.AwaitingReveal || t.phase === Phase.Settled) && timeline.data?.logs
+      ? revealView({
+          logs: timeline.data.logs,
+          tableId,
+          round: t.round,
+          players: t.players.slice(0, t.maxPlayers),
+        })
+      : null;
+  const showReveal = reveal !== null && reveal.kind !== "none";
 
   return (
     <div className={styles.table}>
@@ -122,6 +148,8 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
         </div>
       </header>
 
+      <TableRulesCard />
+
       <ol className={styles.seats} aria-label="Seats">
         {rows.map((row) => (
           <li key={row.seat} className={`${styles.seat} ${row.turn ? styles.onTurn : ""}`}>
@@ -140,6 +168,7 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
                 player={address}
                 seat={row.seat}
                 dealtAtBlock={timeline.data?.gameStartedBlock}
+                onFaces={onFaces}
               />
             ) : row.dice === "cipher" ? (
               <DiceRow label={`Seat ${row.seat + 1}: 5 hidden dice`}>
@@ -157,7 +186,7 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
       </ol>
 
       {t.phase === Phase.Bidding || t.phase === Phase.AwaitingReveal || t.phase === Phase.Settled ? (
-        <BidHistory view={historyView(timeline.data ?? null, t)} seatName={seatName} />
+        <BidHistory view={historyView(timeline.data ?? null, t)} seatName={seatName} playerCount={t.playerCount} />
       ) : null}
 
       {t.phase === Phase.AwaitingPaidProof ? (
@@ -165,26 +194,49 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
           <p className={styles.notice}>
             The table is full. Before the deal, the contract checks with a KMS proof that every stake arrived.
           </p>
-          {canWrite ? <PushPanel tableId={tableId} kind="deal" players={t.maxPlayers} /> : null}
+          {canWrite ? (
+            <PushPanel
+              tableId={tableId}
+              kind="deal"
+              players={seatPlayers}
+              mySeat={mySeat}
+              deadline={t.deadline}
+              canWrite={canWrite}
+            />
+          ) : null}
         </>
       ) : null}
 
       {t.phase === Phase.AwaitingReveal ? (
         <>
-          <p className={styles.notice}>
-            {seatName(t.liarCallerSeat)} called LIAR! on {t.bidQuantity} × {t.bidFace}. Every die is now public; the KMS
-            decrypts them and the contract checks the proof.
-          </p>
-          {canWrite ? <PushPanel tableId={tableId} kind="reveal" players={t.maxPlayers} /> : null}
+          {showReveal ? null : (
+            <p className={styles.notice}>
+              {seatName(t.liarCallerSeat)} called LIAR! on the bid:{" "}
+              {bidSentence({ quantity: t.bidQuantity, face: t.bidFace, playerCount: t.playerCount })} Every die is now
+              public; the KMS decrypts them and the contract checks the proof.
+            </p>
+          )}
+          {canWrite ? (
+            <PushPanel
+              tableId={tableId}
+              kind="reveal"
+              players={seatPlayers}
+              mySeat={mySeat}
+              deadline={t.deadline}
+              canWrite={canWrite}
+            />
+          ) : null}
         </>
       ) : null}
+
+      {showReveal && reveal ? <RevealBoard view={reveal} seatName={(seat) => seatName(seat)} /> : null}
 
       {t.phase === Phase.Settled ? (
         <section className={styles.panel} aria-labelledby="result-title">
           <h2 id="result-title" className={styles.sectionTitle}>
             Result
           </h2>
-          {summary && summary.kind !== "unknown" ? <p>{summary.text}</p> : null}
+          {summary && summary.kind !== "unknown" && reveal?.kind !== "revealed" ? <p>{summary.text}</p> : null}
           {timeline.data && timeline.data.winnings.length > 0 ? (
             <ul className={styles.winnings}>
               {timeline.data.winnings.map((w) => (
@@ -200,7 +252,7 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
 
       {t.phase === Phase.Cancelled ? <p className={styles.notice}>{CANCELLED_TEXT}</p> : null}
 
-      <CancelPanel tableId={tableId} phase={t.phase} deadline={t.deadline} />
+      <CancelPanel tableId={tableId} phase={t.phase} deadline={t.deadline} players={seatPlayers} />
       <TxStatus />
 
       {t.phase === Phase.Bidding ? (
@@ -212,6 +264,7 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
                 <BidPicker
                   tableId={tableId}
                   ctx={{ playerCount: t.playerCount, prevQuantity: t.bidQuantity, prevFace: t.bidFace }}
+                  ownFaces={ownFaces}
                 />
               ) : (
                 <p className={styles.muted}>{actions.reason}</p>
@@ -247,10 +300,19 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
                 type="button"
                 className="button button-ghost"
                 disabled={tx.busy}
-                onClick={() => void tx.run(claimTimeoutWrite(tableId))}
+                onClick={() =>
+                  void advance("claimTimeout", tableId, seatPlayers)
+                    .then((out) => {
+                      if (out !== null) setClaimNote(out);
+                    })
+                    .catch(() =>
+                      setClaimNote({ result: "failed", tone: "error", sent: false, message: GENERIC_TX_MESSAGE }),
+                    )
+                }
               >
                 Claim the timeout
               </button>
+              <AdvanceNote outcome={claimNote} />
             </div>
           ) : null}
         </section>

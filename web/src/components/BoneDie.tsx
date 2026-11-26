@@ -17,6 +17,7 @@ export function BoneDie({ face, lit = false, size = "row" }: BoneDieProps) {
     <span
       role="img"
       aria-label={`Die showing ${face}`}
+      data-lit={lit ? "true" : undefined}
       className={`${styles.die} ${styles.bone} ${size === "chip" ? styles.chip : ""} ${lit ? styles.lit : ""}`}
     >
       {Array.from({ length: 9 }, (_, cell) => (

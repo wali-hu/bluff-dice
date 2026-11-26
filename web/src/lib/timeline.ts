@@ -24,6 +24,8 @@ export interface Timeline {
   /** Newest first. */
   readonly bids: readonly BidEntry[];
   readonly winnings: readonly { readonly winner: Address; readonly amount: bigint }[];
+  /** The decoded logs the timeline was built from (with the reveal's PublicDecryptionVerified), when fetched. */
+  readonly logs?: readonly GameLog[];
 }
 
 function sameTable(log: GameLog, tableId: bigint): boolean {

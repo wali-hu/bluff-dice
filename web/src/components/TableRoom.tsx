@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useConnection, usePublicClient } from "wagmi";
 
-import { getTable, NO_SEAT } from "@/chain/reads";
+import { getTableSeen, NO_SEAT } from "@/chain/reads";
 import { useTxQueue } from "@/chain/TxQueueProvider";
 import { useMounted } from "@/chain/useWalletGate";
 import { leaveWrite } from "@/chain/writes";
@@ -42,7 +42,7 @@ export function TableRoom({ id }: { id: string }) {
     queryKey: ["table", tableId.toString()],
     enabled: Boolean(client),
     refetchInterval: 4_000,
-    queryFn: () => getTable(client!, tableId),
+    queryFn: () => getTableSeen(client!, tableId),
   });
 
   if (table.isPending) return <p className={styles.muted}>Reading table #{tableId.toString()} from Sepolia…</p>;

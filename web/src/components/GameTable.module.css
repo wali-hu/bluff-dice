@@ -142,7 +142,6 @@
 }
 
 .bidText {
-  font-family: var(--font-mono);
   font-weight: 600;
 }
 
@@ -267,4 +266,31 @@
   font-family: var(--font-display);
   font-size: 1.2rem;
   letter-spacing: 0.04em;
+}
+
+/* E6-R3: picker explanations. */
+.pickerHelp {
+  display: grid;
+  gap: 4px;
+}
+
+.bidSentence {
+  margin: 0;
+  font-weight: 600;
+}
+
+.helper {
+  margin: 0;
+  color: var(--bone-muted);
+  font-size: 0.9rem;
+}
+
+.bidBy {
+  color: var(--bone-muted);
+}
+
+/* A deal / reveal / cancel / claim failure in its panel (AdvanceNote). */
+.errorText {
+  margin: 0;
+  color: var(--ember);
 }

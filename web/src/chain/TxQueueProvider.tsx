@@ -28,7 +28,11 @@ type AnyWrite = WriteRequest<Abi, string>;
 /** Result of a write: the receipts on success, else the decoded error (null when it never started). */
 export type TxOutcome<R> =
   | { readonly ok: true; readonly value: R }
-  | { readonly ok: false; readonly error: TxError | null };
+  /**
+   * `minedBlock`: set when the transaction was mined but reverted. `checkId`: an advancing write's own "checking"
+   * (E6-A5); only `finishAdvance(..., checkId)` ends it.
+   */
+  | { readonly ok: false; readonly error: TxError | null; readonly minedBlock?: bigint; readonly checkId?: number };
 
 interface TxQueueValue {
   state: TxState;
@@ -37,6 +41,7 @@ interface TxQueueValue {
   /** Runs one write: simulate -> estimate -> wallet -> receipt. Resolves with the receipt when it succeeded. */
   run: <abi extends Abi, fn extends ContractFunctionName<abi, "nonpayable">>(
     request: WriteRequest<abi, fn>,
+    options?: { advancing?: boolean },
   ) => Promise<TxOutcome<TransactionReceipt>>;
   /**
    * Several writes. `backToBack` (plain EOAs only, never EIP-7702 accounts) sends each one to the wallet without
@@ -44,8 +49,14 @@ interface TxQueueValue {
    */
   runBatch: (
     requests: readonly AnyWrite[],
-    options: { backToBack: boolean },
+    options: { backToBack: boolean; advancing?: boolean },
   ) => Promise<TxOutcome<TransactionReceipt[]>>;
+  /**
+   * E6-A2: the end of a phase-advancing step (deal, reveal, cancel, claim timeout). After a mined revert
+   * ("checking") it becomes "alreadyDone" with `message`, or a real error when `message` is null. With no
+   * transaction mined, an "already done" message is shown as a neutral notice.
+   */
+  finishAdvance: (label: string, message: string | null, checkId?: number) => void;
   /**
    * Holds the one-write mutex for a write that does not go through the reducer (the EIP-5792 batch, which has
    * its own status words). Resolves null without running `work` when another write is in flight.
@@ -62,14 +73,21 @@ export function TxQueueProvider({ children }: { children: React.ReactNode }) {
   const { data: walletClient } = useWalletClient();
   // Synchronous guard: two clicks in the same frame must not both pass the `busy` check.
   const lock = useRef(false);
+  // E6-A2/A5: the id of a phase-advancing write that was mined but reverted while its caller re-reads the table;
+  // no new write starts until finishAdvance with that id settles it.
+  const checking = useRef<number | null>(null);
+  const nextId = useRef(1);
   const [exclusiveLabel, setExclusiveLabel] = useState<string | null>(null);
 
   const runBatch = useCallback<TxQueueValue["runBatch"]>(
-    async (requests, { backToBack }) => {
-      if (requests.length === 0 || lock.current || !publicClient || !walletClient) return { ok: false, error: null };
+    async (requests, { backToBack, advancing = false }) => {
+      if (requests.length === 0 || lock.current || checking.current !== null || !publicClient || !walletClient) {
+        return { ok: false, error: null };
+      }
       lock.current = true;
       const first = requests[0] as AnyWrite;
-      dispatch({ type: "start", label: first.label });
+      const id = nextId.current++;
+      dispatch({ type: "start", label: first.label, advancing, id });
       try {
         const account = walletClient.account.address;
         const calls = requests.map(
@@ -89,7 +107,8 @@ export function TxQueueProvider({ children }: { children: React.ReactNode }) {
         }
         async function mined(hash: Hex): Promise<TransactionReceipt> {
           const receipt = await publicClient!.waitForTransactionReceipt({ hash });
-          if (receipt.status === "success") pinReadsTo(receipt.blockNumber);
+          // E6-A5: a mined revert is a block this tab has seen too (later checks never read below it).
+          pinReadsTo(receipt.blockNumber);
           return receipt;
         }
 
@@ -127,10 +146,16 @@ export function TxQueueProvider({ children }: { children: React.ReactNode }) {
         }
         const last = receipts[receipts.length - 1] as TransactionReceipt;
         const ok = receipts.length === requests.length && receipts.every((r) => r.status === "success");
+        if (!ok && advancing) checking.current = id;
         dispatch({ type: "mined", blockNumber: last.blockNumber, success: ok });
         return ok
           ? { ok: true, value: receipts }
-          : { ok: false, error: { kind: "revertedOnchain", message: "The transaction was mined but reverted." } };
+          : {
+              ok: false,
+              error: { kind: "revertedOnchain", message: "The transaction was mined but reverted." },
+              minedBlock: last.blockNumber,
+              ...(advancing ? { checkId: id } : {}),
+            };
       } catch (error) {
         const txError = toTxError(error);
         dispatch({ type: "failed", error: txError });
@@ -143,15 +168,18 @@ export function TxQueueProvider({ children }: { children: React.ReactNode }) {
   );
 
   const run = useCallback<TxQueueValue["run"]>(
-    async (request) => {
-      const outcome = await runBatch([request as unknown as AnyWrite], { backToBack: false });
+    async (request, options) => {
+      const outcome = await runBatch([request as unknown as AnyWrite], {
+        backToBack: false,
+        advancing: options?.advancing ?? false,
+      });
       return outcome.ok ? { ok: true, value: outcome.value[0] as TransactionReceipt } : outcome;
     },
     [runBatch],
   );
 
   const runExclusive = useCallback<TxQueueValue["runExclusive"]>(async (label, work) => {
-    if (lock.current) return null;
+    if (lock.current || checking.current !== null) return null;
     lock.current = true;
     setExclusiveLabel(label);
     try {
@@ -164,6 +192,19 @@ export function TxQueueProvider({ children }: { children: React.ReactNode }) {
 
   const reset = useCallback(() => dispatch({ type: "reset" }), []);
 
+  const finishAdvance = useCallback<TxQueueValue["finishAdvance"]>((label, message, checkId) => {
+    if (checking.current !== null) {
+      // E6-A5: each transaction ends only its own "checking"; anything else waits.
+      if (checkId !== checking.current) return;
+      checking.current = null;
+      dispatch(
+        message === null ? { type: "revertConfirmed", id: checkId } : { type: "alreadyDone", message, id: checkId },
+      );
+      return;
+    }
+    if (message !== null) dispatch({ type: "notice", label, message });
+  }, []);
+
   const value = useMemo<TxQueueValue>(
     () => ({
       state,
@@ -172,9 +213,10 @@ export function TxQueueProvider({ children }: { children: React.ReactNode }) {
       run,
       runBatch,
       runExclusive,
+      finishAdvance,
       reset,
     }),
-    [state, run, runBatch, runExclusive, reset, exclusiveLabel],
+    [state, run, runBatch, runExclusive, finishAdvance, reset, exclusiveLabel],
   );
   return <TxQueueContext.Provider value={value}>{children}</TxQueueContext.Provider>;
 }

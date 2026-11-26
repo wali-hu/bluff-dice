@@ -29,9 +29,17 @@ export async function fetchTableTimeline(
     newestFirst: true,
     span: TABLE_LOG_SPAN,
   })) {
+    // This table's events, plus PublicDecryptionVerified (it has no tableId) from the same transactions: the
+    // finalize transaction's one carries the revealed dice (E6-R1).
     const mine = logs.filter((log) => "tableId" in log.args && (log.args as { tableId: bigint }).tableId === tableId);
-    chunks.unshift(mine);
+    const txs = new Set(mine.map((log) => log.transactionHash));
+    chunks.unshift(
+      logs.filter(
+        (log) => mine.includes(log) || (log.eventName === "PublicDecryptionVerified" && txs.has(log.transactionHash)),
+      ),
+    );
     if (mine.some((log) => log.eventName === "TableCreated")) break;
   }
-  return buildTimeline(chunks.flat(), tableId, round);
+  const logs = chunks.flat();
+  return { ...buildTimeline(logs, tableId, round), logs };
 }

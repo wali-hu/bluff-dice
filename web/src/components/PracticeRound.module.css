@@ -1,0 +1,59 @@
+.practice {
+  display: grid;
+  gap: 12px;
+  justify-items: stretch;
+  margin: 0 0 32px;
+  padding: 18px var(--gutter);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--slate);
+}
+
+.practice > button {
+  justify-self: start;
+}
+
+.heading {
+  margin: 0;
+  font-size: 1.4rem;
+}
+
+.subheading {
+  margin: 0 0 4px;
+  font-size: 1rem;
+}
+
+.label {
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px dashed var(--brass);
+  border-radius: 6px;
+  color: var(--brass);
+  font-size: 0.9rem;
+}
+
+.muted {
+  margin: 0;
+  color: var(--bone-muted);
+}
+
+.cup {
+  display: grid;
+  gap: 6px;
+}
+
+.cupName {
+  font-weight: 600;
+}
+
+.actions {
+  display: grid;
+  gap: 10px;
+}
+
+.result {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 600;
+}

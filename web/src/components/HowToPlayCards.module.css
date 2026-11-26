@@ -39,3 +39,16 @@
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.short {
+  margin: 0 0 20px;
+  padding: 14px var(--gutter);
+  border-left: 3px solid var(--brass);
+  border-radius: 4px;
+  background: var(--slate);
+}
+
+.shortTitle {
+  font-size: 1.1rem;
+  margin-bottom: 4px;
+}

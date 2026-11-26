@@ -1,0 +1,23 @@
+.card {
+  padding: 10px var(--gutter);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--slate);
+}
+
+.summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--brass);
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+
+.list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0 4px;
+  padding-left: 20px;
+  font-size: 0.95rem;
+}

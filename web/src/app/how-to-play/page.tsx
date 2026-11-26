@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 
 import { ExampleBid } from "@/components/ExampleBid";
 import { HowToPlayCards } from "@/components/HowToPlayCards";
+import { PracticeRound } from "@/components/PracticeRound";
 
 import styles from "./page.module.css";
 
@@ -15,10 +16,11 @@ export default function HowToPlayPage() {
     <div className="container">
       <header className={styles.intro}>
         <h1 className={styles.title}>How to play</h1>
-        <p className={styles.lead}>Four rules, one example. Under a minute.</p>
+        <p className={styles.lead}>Four rules, one example, one practice round. Under a minute.</p>
       </header>
       <HowToPlayCards />
       <ExampleBid />
+      <PracticeRound />
       <aside className={styles.note} aria-label="About the bot opponent">
         <h2 className={styles.noteTitle}>Coming later: a bot opponent</h2>
         <p>

@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type { Address, Hex } from "viem";
 import { usePublicClient } from "wagmi";
 
@@ -34,12 +35,15 @@ export function OwnDice({
   player,
   seat,
   dealtAtBlock,
+  onFaces,
 }: {
   tableId: bigint;
   round: number;
   player: Address;
   seat: number;
   dealtAtBlock: bigint | undefined;
+  /** The decrypted faces (null while locked or decrypting), for the bid picker's "You hold" (E6-R3). Memory only. */
+  onFaces?: (faces: readonly number[] | null) => void;
 }) {
   const client = usePublicClient();
   const fhe = useFheClient();
@@ -71,6 +75,14 @@ export function OwnDice({
     },
   });
 
+  const view = ownDiceView({ seated: true, handles: dice.data?.handles, values: dice.data?.values });
+  const faces = isUnlocked && view.kind === "faces" ? view.faces : null;
+  const facesKey = faces ? faces.join(",") : "";
+  useEffect(() => {
+    onFaces?.(facesKey ? facesKey.split(",").map(Number) : null);
+  }, [facesKey, onFaces]);
+  useEffect(() => () => onFaces?.(null), [onFaces]);
+
   if (!isUnlocked) {
     return (
       <>
@@ -84,7 +96,6 @@ export function OwnDice({
     );
   }
 
-  const view = ownDiceView({ seated: true, handles: dice.data?.handles, values: dice.data?.values });
   if (view.kind === "faces") {
     return (
       <DiceRow label="Your dice">

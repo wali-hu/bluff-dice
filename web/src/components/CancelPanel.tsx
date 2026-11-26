@@ -1,11 +1,15 @@
 "use client";
 
+import { useState } from "react";
+
 import { useTxQueue } from "@/chain/TxQueueProvider";
-import { cancelWrite } from "@/chain/writes";
-import { defaultDescribeContext } from "@/lib/errors";
+import { useAdvance } from "@/chain/useAdvance";
+import type { AdvanceOutcome } from "@/lib/advance";
+import { defaultDescribeContext, GENERIC_TX_MESSAGE } from "@/lib/errors";
 import { cancelState } from "@/lib/tableRoom";
 import { useNow } from "@/lib/useNow";
 
+import { AdvanceNote } from "./AdvanceNote";
 import { EncryptedAmountNote } from "./EncryptedAmountNote";
 import styles from "./TableRoom.module.css";
 
@@ -13,8 +17,21 @@ import styles from "./TableRoom.module.css";
  * Stuck tables give the stakes back: after the proof deadline anyone may call `cancel`, and every seat gets its
  * own stake back. Shown to seated players and spectators alike.
  */
-export function CancelPanel({ tableId, phase, deadline }: { tableId: bigint; phase: number; deadline: bigint }) {
+export function CancelPanel({
+  tableId,
+  phase,
+  deadline,
+  players,
+}: {
+  tableId: bigint;
+  phase: number;
+  deadline: bigint;
+  /** Seat order, to name who cancelled first (E6-A2). */
+  players: readonly string[];
+}) {
   const tx = useTxQueue();
+  const advance = useAdvance();
+  const [failure, setFailure] = useState<AdvanceOutcome | null>(null);
   const now = BigInt(Math.floor(useNow() / 1000));
   const state = cancelState(phase, deadline, now);
   if (state.kind === "none") return null;
@@ -35,10 +52,17 @@ export function CancelPanel({ tableId, phase, deadline }: { tableId: bigint; pha
         type="button"
         className="button button-ghost"
         disabled={tx.busy}
-        onClick={() => void tx.run(cancelWrite(tableId))}
+        onClick={() =>
+          void advance("cancel", tableId, players)
+            .then((out) => {
+              if (out !== null) setFailure(out);
+            })
+            .catch(() => setFailure({ result: "failed", tone: "error", sent: false, message: GENERIC_TX_MESSAGE }))
+        }
       >
         Cancel table and refund every stake
       </button>
+      <AdvanceNote outcome={failure} />
       <EncryptedAmountNote />
     </div>
   );

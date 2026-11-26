@@ -19,7 +19,7 @@ export type RoomView =
   | { kind: "inProgress"; text: string }
   | { kind: "over"; text: string };
 
-/** What the minimal table page (E4) shows per contract phase. The full table view is E5. Pure. */
+/** The short status line per contract phase (the waiting room and the result card use it). Pure. */
 export function roomView(phase: number): RoomView {
   switch (phase) {
     case Phase.Joining:
@@ -27,16 +27,14 @@ export function roomView(phase: number): RoomView {
     case Phase.AwaitingPaidProof:
       return {
         kind: "checkingStakes",
-        text: "The table is full. The KMS now decrypts every seat's paid flag (usually 4-10 s) so the contract can check that all stakes arrived before it deals. Sending that proof onchain arrives in the next update.",
+        text: "The table is full. The KMS now decrypts every seat's paid flag (usually 4-10 s) so the contract can check that all stakes arrived before it deals.",
       };
     case Phase.Bidding:
     case Phase.AwaitingReveal:
-      return { kind: "inProgress", text: "Game in progress: the table view arrives in the next update." };
+      return { kind: "inProgress", text: "Game in progress." };
     case Phase.Settled:
-      return {
-        kind: "over",
-        text: "This round is over. The full result with every die and the proof check arrives in the next update.",
-      };
+      // E6-A4: final words; the reveal (E6-R1) or the timeout text sits next to it.
+      return { kind: "over", text: "This round is over." };
     case Phase.Cancelled:
       return { kind: "over", text: CANCELLED_TEXT };
     default:

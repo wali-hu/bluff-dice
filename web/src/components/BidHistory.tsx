@@ -1,10 +1,23 @@
 import { ETHERSCAN_BASE_URL } from "@/config/links";
 import type { HistoryView } from "@/lib/timeline";
+import { bidSentence } from "@/lib/words";
 
 import styles from "./GameTable.module.css";
 
-/** Bids newest first (BidPlaced events); degraded: the current bid read from the contract. */
-export function BidHistory({ view, seatName }: { view: HistoryView; seatName: (who: string | number) => string }) {
+/**
+ * Bids newest first (BidPlaced events); degraded: the current bid read from the contract. Every bid is a sentence
+ * over all of this table's dice (E6-R2).
+ */
+export function BidHistory({
+  view,
+  seatName,
+  playerCount,
+}: {
+  view: HistoryView;
+  seatName: (who: string | number) => string;
+  /** This table's player count: the sentence counts playerCount × 5 dice. */
+  playerCount: number;
+}) {
   if (view.kind === "degraded") {
     return (
       <section aria-labelledby="bids-title">
@@ -13,7 +26,7 @@ export function BidHistory({ view, seatName }: { view: HistoryView; seatName: (w
         </h2>
         <p className={styles.muted}>
           {view.current
-            ? `Current bid: ${view.current.quantity} × ${view.current.face} by ${seatName(view.current.bidderSeat)}.`
+            ? `Current bid by ${seatName(view.current.bidderSeat)}: ${bidSentence({ ...view.current, playerCount })}`
             : "No bid yet."}{" "}
           Bid history is unavailable right now; the current bid comes straight from the contract.
         </p>
@@ -31,10 +44,8 @@ export function BidHistory({ view, seatName }: { view: HistoryView; seatName: (w
         <ol className={styles.history}>
           {view.bids.map((b, i) => (
             <li key={`${b.txHash}:${b.logIndex}`} className={i === 0 ? styles.latestBid : undefined}>
-              <span className={styles.bidText}>
-                {b.quantity} × {b.face}
-              </span>{" "}
-              <span className={styles.muted}>by {seatName(b.bidder)}</span>{" "}
+              <span className={styles.bidText}>{bidSentence({ quantity: b.quantity, face: b.face, playerCount })}</span>{" "}
+              <span className={styles.bidBy}>by {seatName(b.bidder)}</span>{" "}
               <a
                 href={`${ETHERSCAN_BASE_URL}/tx/${b.txHash}`}
                 target="_blank"

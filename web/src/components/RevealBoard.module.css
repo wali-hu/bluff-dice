@@ -1,0 +1,83 @@
+.board {
+  display: grid;
+  gap: 10px;
+  padding: 16px var(--gutter);
+  border: 1px solid var(--brass);
+  border-radius: var(--radius);
+  background: var(--slate);
+}
+
+.title {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.note {
+  margin: 0;
+  color: var(--bone-muted);
+}
+
+.seats {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.seat {
+  display: grid;
+  gap: 6px;
+}
+
+.seatName {
+  font-weight: 600;
+}
+
+.matches {
+  color: var(--bone-muted);
+  font-weight: 400;
+}
+
+.tally {
+  margin: 0;
+  font-family: var(--font-mono);
+  font-size: 1.1rem;
+}
+
+.tally strong {
+  color: var(--brass);
+  font-size: 1.4rem;
+}
+
+.verdict {
+  margin: 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--brass);
+  border-radius: 4px;
+  background: var(--ink);
+  font-weight: 600;
+}
+
+.callerLost {
+  border-left-color: var(--ember);
+}
+
+.bidderLost {
+  border-left-color: var(--verdigris);
+}
+
+.verified {
+  margin: 0;
+  color: var(--verdigris);
+  font-size: 0.9rem;
+}
+
+.mismatch {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--ember);
+  border-radius: 4px;
+  color: var(--ember);
+  font-weight: 600;
+}

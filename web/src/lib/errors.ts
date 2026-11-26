@@ -177,6 +177,9 @@ function hasCode(error: unknown, code: number): boolean {
   return Boolean(error.walk((inner) => (inner as { code?: unknown }).code === code));
 }
 
+/** E5-R11: the generic words for anything we cannot name (never raw hex). */
+export const GENERIC_TX_MESSAGE = "The transaction could not be sent. Check your connection and try again.";
+
 /** Turns anything thrown by simulate / estimate / wallet / receipt into a TxError with a message. */
 export function toTxError(error: unknown, ctx: DescribeContext = defaultDescribeContext): TxError {
   const text = error instanceof Error ? `${error.message} ${(error as BaseError).details ?? ""}` : String(error);
@@ -199,11 +202,7 @@ export function toTxError(error: unknown, ctx: DescribeContext = defaultDescribe
   if (/insufficient funds/i.test(text)) {
     return { kind: "insufficientFunds", message: "Not enough Sepolia ETH to pay for gas. Get some from a faucet." };
   }
-  return {
-    kind: "unknown",
-    message: "The transaction could not be sent. Check your connection and try again.",
-    detail: text.slice(0, 500),
-  };
+  return { kind: "unknown", message: GENERIC_TX_MESSAGE, detail: text.slice(0, 500) };
 }
 
 /**

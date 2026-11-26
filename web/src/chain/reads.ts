@@ -3,7 +3,7 @@ import type { Address, ContractFunctionArgs, ContractFunctionReturnType, Hex, Pu
 import { bluffChipsAbi, bluffDiceAbi } from "@/contracts/abi";
 import { BLUFF_CHIPS_ADDRESS, BLUFF_DICE_ADDRESS, MULTICALL3_ADDRESS } from "@/contracts/addresses";
 
-import { getPinnedBlock } from "./readPin";
+import { getPinnedBlock, getSeenBlock, noteSeenBlock } from "./readPin";
 
 const dice = { address: BLUFF_DICE_ADDRESS, abi: bluffDiceAbi } as const;
 const chips = { address: BLUFF_CHIPS_ADDRESS, abi: bluffChipsAbi } as const;
@@ -100,6 +100,51 @@ async function readChips<const F extends ChipsReadName>(
     const blockNumber = await readBlockNumber(client);
     return client.readContract({ ...chips, functionName, args, blockNumber } as never) as Promise<ChipsReadResult<F>>;
   });
+}
+
+/** E6-A1: a BluffDice view at an explicit block (a lagging node fails loudly and is retried, never answers old). */
+async function readDiceAt<const F extends DiceReadName>(
+  client: PublicClient,
+  functionName: F,
+  args: DiceReadArgs<F>,
+  blockNumber: bigint,
+): Promise<DiceReadResult<F>> {
+  return withLagRetry(
+    () => client.readContract({ ...dice, functionName, args, blockNumber } as never) as Promise<DiceReadResult<F>>,
+  );
+}
+
+/** A fresh head (no cache), never below `minBlock` (our last receipt). */
+export async function readHeadAtLeast(client: PublicClient, minBlock: bigint): Promise<bigint> {
+  const head = await withLagRetry(() => client.getBlockNumber({ cacheTime: 0 }));
+  return head > minBlock ? head : minBlock;
+}
+
+export function getTableAt(client: PublicClient, tableId: bigint, blockNumber: bigint) {
+  return readDiceAt(client, "getTable", [tableId], blockNumber);
+}
+
+/**
+ * The table view for the page, read at an explicit block >= every block this tab has seen, and that block noted as
+ * seen (E6-A5): a later push check never reads below what the player is looking at.
+ */
+export async function getTableSeen(client: PublicClient, tableId: bigint) {
+  const block = await readHeadAtLeast(client, getSeenBlock() ?? 0n);
+  const table = await getTableAt(client, tableId, block);
+  noteSeenBlock(block);
+  return table;
+}
+
+export function getPaidHandlesAt(client: PublicClient, tableId: bigint, blockNumber: bigint): Promise<readonly Hex[]> {
+  return readDiceAt(client, "paidHandles", [tableId], blockNumber);
+}
+
+export function getRevealHandlesAt(
+  client: PublicClient,
+  tableId: bigint,
+  blockNumber: bigint,
+): Promise<readonly Hex[]> {
+  return readDiceAt(client, "revealHandles", [tableId], blockNumber);
 }
 
 // ---- typed views -------------------------------------------------------------------------------------------
