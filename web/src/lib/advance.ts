@@ -311,5 +311,36 @@ async function advance(deps: AdvanceDeps): Promise<AdvanceOutcome> {
  */
 export function panelNote(out: AdvanceOutcome | null): { message: string; tone: "neutral" | "error" } | null {
   if (!out || out.result === "done" || out.result === "alreadyDone" || out.result === "unchecked") return null;
+  // A mined revert that is a real error is the transaction status's one red box, never a second one here.
+  if (out.sent) return null;
   return { message: out.message, tone: out.tone === "error" ? "error" : "neutral" };
+}
+
+/**
+ * A panel's note over time (owner 2026-11-26): a new press clears the old note; a note belongs to the table state it
+ * was made for (`key`, e.g. phase + deadline) and disappears when that changes; a neutral note (e.g. "Not yet")
+ * also disappears after NEUTRAL_NOTE_MS. Pure.
+ */
+export interface NoteState {
+  readonly key: string;
+  readonly outcome: AdvanceOutcome | null;
+  readonly atMs: number;
+}
+
+export const EMPTY_NOTE: NoteState = { key: "", outcome: null, atMs: 0 };
+export const NEUTRAL_NOTE_MS = 15_000;
+
+export function noteOnPress(): NoteState {
+  return EMPTY_NOTE;
+}
+
+/** `outcome` null = the press did nothing (the tab was busy): the note stays as it was. */
+export function noteOnResult(state: NoteState, key: string, outcome: AdvanceOutcome | null, nowMs: number): NoteState {
+  return outcome === null ? state : { key, outcome, atMs: nowMs };
+}
+
+export function visibleNote(state: NoteState, key: string, nowMs: number): AdvanceOutcome | null {
+  if (!state.outcome || state.key !== key) return null;
+  if (state.outcome.tone !== "error" && nowMs - state.atMs > NEUTRAL_NOTE_MS) return null;
+  return state.outcome;
 }

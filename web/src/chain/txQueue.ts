@@ -39,6 +39,12 @@ const REVERTED_ONCHAIN: TxError = {
   message: "The transaction was mined but reverted. The table may have moved on.",
 };
 
+/** After "checking" found the table unchanged: the revert is real, and the table did NOT move (owner fix a). */
+const REVERT_CONFIRMED: TxError = {
+  kind: "revertedOnchain",
+  message: "The transaction was mined but reverted, and the table did not move. Press again to retry.",
+};
+
 export type TxEvent =
   | { readonly type: "start"; readonly label: string; readonly advancing?: boolean; readonly id?: number }
   | { readonly type: "simulated" }
@@ -165,7 +171,7 @@ export function txReducer(state: TxState, event: TxEvent): TxState {
       return isBusy(state) ? state : { status: "alreadyDone", label: event.label, message: event.message };
     case "revertConfirmed":
       if (state.status !== "checking" || (event.id !== undefined && event.id !== state.id)) return state;
-      return { status: "reverted", label: state.label, hash: state.hash, error: REVERTED_ONCHAIN };
+      return { status: "reverted", label: state.label, hash: state.hash, error: REVERT_CONFIRMED };
     case "failed": {
       if (
         state.status !== "simulating" &&

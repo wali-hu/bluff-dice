@@ -7,6 +7,7 @@ import { useConnection, usePublicClient } from "wagmi";
 
 import { useFheClient } from "@/fhe/FheProvider";
 import { advanceLock, pickMover, runAdvance, UNCHECKED, type AdvanceOutcome, type AdvanceStep } from "@/lib/advance";
+import { decryptCache } from "@/lib/decryptCache";
 import { toTxError } from "@/lib/errors";
 
 import { scanGameLogs, type GameLog } from "./logs";
@@ -14,7 +15,11 @@ import { getPinnedBlock, getSeenBlock } from "./readPin";
 import { getPaidHandlesAt, getRevealHandlesAt, getTableAt, readHeadAtLeast, withLagRetry } from "./reads";
 import { useTxQueue } from "./TxQueueProvider";
 
-/** How far back the mover is searched (~80 min of 12 s blocks): a proof step lasts at most 1 h (PROOF_TIMEOUT). */
+/**
+ * How far back the mover is searched (~80 min of 12 s blocks). The awaiting phases last until someone acts (the
+ * proof deadline only allows a cancel), but the race this names is seconds old; and if the step's start event is
+ * older than the window, every log in the window is newer than it, so pickMover still reads only this step.
+ */
 const MOVER_WINDOW = 400n;
 
 const LABELS: Record<AdvanceStep, string> = {
@@ -79,7 +84,8 @@ export function useAdvance() {
             readTableAt: (block) => getTableAt(client, tableId, block),
             readHandlesAt: (block) =>
               step === "deal" ? getPaidHandlesAt(client, tableId, block) : getRevealHandlesAt(client, tableId, block),
-            publicDecrypt: (handles) => fhe.publicDecrypt(handles),
+            // E6-R6: a decrypt prefetched for exactly this handle list is reused; bytes are never changed.
+            publicDecrypt: (handles) => decryptCache.get(handles, (h) => fhe.publicDecrypt(h)),
             simulateAt: async (write, block) => {
               try {
                 await withLagRetry(() =>
@@ -113,5 +119,27 @@ export function useAdvance() {
       });
     },
     [client, address, fhe, run, finishAdvance, queryClient],
+  );
+}
+
+/**
+ * E6-R6: start the free public decrypt for a deal / reveal as soon as the step exists, before any wallet prompt.
+ * The handle list comes from the contract view (E5-R16) at a block >= what this tab has seen.
+ */
+export function usePrefetchDecrypt() {
+  const client = usePublicClient();
+  const fhe = useFheClient();
+  return useCallback(
+    async (kind: "deal" | "reveal", tableId: bigint): Promise<void> => {
+      if (!client) return;
+      const block = await readHeadAtLeast(client, getSeenBlock() ?? 0n);
+      const handles =
+        kind === "deal"
+          ? await getPaidHandlesAt(client, tableId, block)
+          : await getRevealHandlesAt(client, tableId, block);
+      if (handles.length === 0 || handles.some((h) => /^0x0{64}$/i.test(h))) return;
+      await decryptCache.get(handles, (h) => fhe.publicDecrypt(h));
+    },
+    [client, fhe],
   );
 }

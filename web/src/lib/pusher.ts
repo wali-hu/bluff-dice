@@ -1,4 +1,4 @@
-import { NO_SEAT } from "@/chain/reads";
+import { NO_SEAT, Phase } from "@/chain/reads";
 
 /**
  * E6-A3 (part of E6-R6): who pushes a deal / reveal first, so that one viewer is prompted at a time. Seated humans
@@ -67,4 +67,38 @@ export function pushWait(input: {
 /** The push button is never disabled by the wait (owner, 2026-11-25): only a missing wallet or a busy write block it. */
 export function pushButtonDisabled(input: { readonly canWrite: boolean; readonly busy: boolean }): boolean {
   return !input.canWrite || input.busy;
+}
+
+/** The phase in which each push is still to be done. */
+const PUSH_PHASE: Record<PushStep, number> = { deal: Phase.AwaitingPaidProof, reveal: Phase.AwaitingReveal };
+
+export interface AutoPush {
+  /** Start the free public decrypt now (every viewer, as soon as the step exists on chain). */
+  readonly prefetch: boolean;
+  /** Open the wallet now: the own wait is over (once per step) or "Push now" was pressed. */
+  readonly prompt: boolean;
+  /** Who goes first and the time left (E6-A3), null when the step is not (or no longer) open. */
+  readonly wait: PushWait | null;
+}
+
+/**
+ * E6-R6: the automatic pusher election. Every viewer prefetches the decrypt at once; only the wallet prompt is
+ * staggered (pushWait). The automatic prompt comes once per step (`autoTried`), "Push now" any time; never for a
+ * disconnected viewer (`canWrite` false) and never once the table on screen moved past the step. The re-read at the
+ * chain head right before the wallet opens is runAdvance's (E6-A1).
+ */
+export function autoPush(input: {
+  readonly step: PushStep;
+  readonly phase: number;
+  readonly mySeat: number;
+  readonly botSeat: number | null;
+  readonly elapsedSeconds: number;
+  readonly canWrite: boolean;
+  readonly autoTried: boolean;
+  readonly pushNow: boolean;
+}): AutoPush {
+  if (input.phase !== PUSH_PHASE[input.step]) return { prefetch: false, prompt: false, wait: null };
+  const wait = pushWait(input);
+  const due = !input.autoTried && wait.remainingSeconds === 0;
+  return { prefetch: true, prompt: input.canWrite && (input.pushNow || due), wait };
 }

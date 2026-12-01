@@ -4,7 +4,7 @@ import { useState } from "react";
 
 import { useTxQueue } from "@/chain/TxQueueProvider";
 import { useAdvance } from "@/chain/useAdvance";
-import type { AdvanceOutcome } from "@/lib/advance";
+import { advanceLock, EMPTY_NOTE, noteOnPress, noteOnResult, visibleNote, type NoteState } from "@/lib/advance";
 import { defaultDescribeContext, GENERIC_TX_MESSAGE } from "@/lib/errors";
 import { cancelState } from "@/lib/tableRoom";
 import { useNow } from "@/lib/useNow";
@@ -31,8 +31,11 @@ export function CancelPanel({
 }) {
   const tx = useTxQueue();
   const advance = useAdvance();
-  const [failure, setFailure] = useState<AdvanceOutcome | null>(null);
-  const now = BigInt(Math.floor(useNow() / 1000));
+  const [note, setNote] = useState<NoteState>(EMPTY_NOTE);
+  const nowMs = useNow();
+  const now = BigInt(Math.floor(nowMs / 1000));
+  // A note belongs to this phase and deadline (owner fix b).
+  const noteKey = `${phase}:${deadline}`;
   const state = cancelState(phase, deadline, now);
   if (state.kind === "none") return null;
   if (state.kind === "wait") {
@@ -52,17 +55,26 @@ export function CancelPanel({
         type="button"
         className="button button-ghost"
         disabled={tx.busy}
-        onClick={() =>
+        onClick={() => {
+          if (advanceLock.held) return; // E6-A5: one press, one action
+          setNote(noteOnPress());
           void advance("cancel", tableId, players)
-            .then((out) => {
-              if (out !== null) setFailure(out);
-            })
-            .catch(() => setFailure({ result: "failed", tone: "error", sent: false, message: GENERIC_TX_MESSAGE }))
-        }
+            .then((out) => setNote((s) => noteOnResult(s, noteKey, out, Date.now())))
+            .catch(() =>
+              setNote((s) =>
+                noteOnResult(
+                  s,
+                  noteKey,
+                  { result: "failed", tone: "error", sent: false, message: GENERIC_TX_MESSAGE },
+                  Date.now(),
+                ),
+              ),
+            );
+        }}
       >
         Cancel table and refund every stake
       </button>
-      <AdvanceNote outcome={failure} />
+      <AdvanceNote outcome={visibleNote(note, noteKey, nowMs)} />
       <EncryptedAmountNote />
     </div>
   );

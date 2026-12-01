@@ -16,7 +16,7 @@ import { SEPOLIA_CHAIN_ID } from "@/contracts/addresses";
 import { formatChips } from "@/lib/chips";
 import { GENERIC_TX_MESSAGE } from "@/lib/errors";
 import { seatOfIn } from "@/lib/lobby";
-import type { AdvanceOutcome } from "@/lib/advance";
+import { advanceLock, EMPTY_NOTE, noteOnPress, noteOnResult, visibleNote, type NoteState } from "@/lib/advance";
 import { revealView } from "@/lib/reveal";
 import { potOf } from "@/lib/stakes";
 import { CANCELLED_TEXT, PHASE_NAMES, roomView } from "@/lib/tableRoom";
@@ -59,7 +59,9 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
   const [ownFaces, setOwnFaces] = useState<readonly number[] | null>(null);
   const onFaces = useCallback((faces: readonly number[] | null) => setOwnFaces(faces), []);
   // E6-A1: a timeout claim that was not sent says why (e.g. "Not yet", or a plain-words error).
-  const [claimNote, setClaimNote] = useState<AdvanceOutcome | null>(null);
+  const [claimNote, setClaimNote] = useState<NoteState>(EMPTY_NOTE);
+  // A claim note belongs to this turn; it goes away when the turn or its deadline changes (owner fix b).
+  const claimKey = `${t.phase}:${t.turnSeat}:${t.deadline}`;
 
   const timeline = useQuery({
     queryKey: ["table-timeline", tableId.toString(), t.round],
@@ -194,16 +196,15 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
           <p className={styles.notice}>
             The table is full. Before the deal, the contract checks with a KMS proof that every stake arrived.
           </p>
-          {canWrite ? (
-            <PushPanel
-              tableId={tableId}
-              kind="deal"
-              players={seatPlayers}
-              mySeat={mySeat}
-              deadline={t.deadline}
-              canWrite={canWrite}
-            />
-          ) : null}
+          <PushPanel
+            tableId={tableId}
+            kind="deal"
+            phase={t.phase}
+            players={seatPlayers}
+            mySeat={mySeat}
+            deadline={t.deadline}
+            canWrite={canWrite}
+          />
         </>
       ) : null}
 
@@ -216,16 +217,15 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
               public; the KMS decrypts them and the contract checks the proof.
             </p>
           )}
-          {canWrite ? (
-            <PushPanel
-              tableId={tableId}
-              kind="reveal"
-              players={seatPlayers}
-              mySeat={mySeat}
-              deadline={t.deadline}
-              canWrite={canWrite}
-            />
-          ) : null}
+          <PushPanel
+            tableId={tableId}
+            kind="reveal"
+            phase={t.phase}
+            players={seatPlayers}
+            mySeat={mySeat}
+            deadline={t.deadline}
+            canWrite={canWrite}
+          />
         </>
       ) : null}
 
@@ -300,19 +300,26 @@ export function GameTable({ tableId, t }: { tableId: bigint; t: TableView }) {
                 type="button"
                 className="button button-ghost"
                 disabled={tx.busy}
-                onClick={() =>
+                onClick={() => {
+                  if (advanceLock.held) return; // E6-A5: one press, one action
+                  setClaimNote(noteOnPress());
                   void advance("claimTimeout", tableId, seatPlayers)
-                    .then((out) => {
-                      if (out !== null) setClaimNote(out);
-                    })
+                    .then((out) => setClaimNote((s) => noteOnResult(s, claimKey, out, Date.now())))
                     .catch(() =>
-                      setClaimNote({ result: "failed", tone: "error", sent: false, message: GENERIC_TX_MESSAGE }),
-                    )
-                }
+                      setClaimNote((s) =>
+                        noteOnResult(
+                          s,
+                          claimKey,
+                          { result: "failed", tone: "error", sent: false, message: GENERIC_TX_MESSAGE },
+                          Date.now(),
+                        ),
+                      ),
+                    );
+                }}
               >
                 Claim the timeout
               </button>
-              <AdvanceNote outcome={claimNote} />
+              <AdvanceNote outcome={visibleNote(claimNote, claimKey, now)} />
             </div>
           ) : null}
         </section>
